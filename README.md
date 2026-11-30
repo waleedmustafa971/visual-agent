@@ -1,0 +1,88 @@
+# Visual Agent (Local, Real-Time)
+
+A local webcam gesture controller: face-presence gating + MediaPipe hand gestures mapped to safe desktop actions (scroll, optional click, optional app launcher). **Runs entirely on-device by default. No camera frames are sent to any cloud service.**
+
+> **Security warning:** Never hardcode API keys. This app works with **no API key**. An optional Muse integration (not included / not required) would read `MUSE_API_KEY` only from the environment. **If a key was ever shared (chat, screenshot, commit), revoke/rotate it immediately.** `.env` is git-ignored; never commit it.
+
+## Documentation
+- `docs/ARCHITECTURE.md` ? data flow, modules, safety model, Windows wheel/key notes
+- `docs/TROUBLESHOOTING.md` ? every failure hit during development and its fix
+- `docs/ROADMAP.md` ? current state and what to build next (start here next session)
+- `CHANGELOG.md` ? v0.1 -> v0.2 history
+
+## Quick start on this machine (already set up)
+```powershell
+.\.venv312\Scripts\python.exe main.py          # agent (Tasks API, models in models/)
+.\.venv312\Scripts\python.exe demo_scroll.py  # optional safe scroll-test window
+```
+Fresh machine: create a Python 3.12 venv, `pip install -r requirements.txt`,
+`python download_models.py`, then `python main.py`.
+
+## What "reads your face only" means
+Face **presence** gating only (exactly one face, large enough, centred, stable). This is **not** biometric identity recognition, and no face data is stored or uploaded. Any future identity gating must be local, opt-in/consent-based, and documented.
+
+## Models (MediaPipe Tasks API)
+Run `python download_models.py` once to fetch the local Tasks models (~8 MB, from Google's public bucket) into `models/`. The app prefers the Tasks API (HandLandmarker + BlazeFace) and falls back to the legacy solutions API if models are missing (`VISUAL_AGENT_USE_LEGACY=1` forces legacy).
+
+## Practice / calibration, air mouse, settings, tray
+- Press `c` in the preview: **practice mode** (actions off) showing face area vs minimum, pinch ratio vs threshold, palm-hold progress, and sample counts. Press **Enter** in practice mode to save calibrated thresholds to `config.yaml` (applied live).
+- HUD also shows **Keys ? focused window** and **Scroll ? window under mouse** (keys and scroll go to different places; a warning appears when the agent window itself is focused).
+- Press `m`: **air-mouse mode** ? index fingertip moves the cursor (smoothed, margin-mapped, dead-zone) while `CONTROL_ACTIVE`; pinch clicks. Scroll for index is replaced while air mouse is on.
+- Press `o`: **settings window** (sliders/toggles for thresholds, speeds, gesture switches, air mouse), or run `python -m visual_agent.settings_ui`. Saves apply on next agent start.
+- Tray: `python -m visual_agent.tray` (needs `pystray`) ? Settings / toggle pause / quit agent, via flag files.
+
+## Setup (Python 3.10?3.12 recommended for the legacy fallback; Tasks API also works on newer Python)
+MediaPipe wheels may not yet exist for the newest Python (e.g. 3.14) ? use 3.11 if `pip install` fails for `mediapipe`.
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate   macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+python main.py            # or: python main.py --camera 1
+```
+
+## Controls
+| Key / gesture | Action |
+|---|---|
+| `q` / `Esc` | Quit |
+| `d` | Toggle debug landmarks/HUD extras |
+| `p` | Pause / resume control |
+| `c` | Practice/calibration mode (actions off, Enter saves calibration) |
+| `m` | Air-mouse on/off |
+| `o` | Open settings window |
+| Open palm, hold 1s | Toggle control ON/OFF (only when face-gated) |
+| Index only | Scroll up (proportional to hand distance from centre) |
+| Index + middle | Scroll down |
+| Pinch | Left click, once per pinch (`actions.enable_click`, on in shipped config) |
+| Index + middle + ring | Fast scroll down |
+| Thumb up / thumb down (held) | Volume up / down (`actions.enable_volume`) |
+| Open-palm swipe up/down | PageUp / PageDown (`actions.enable_page_keys`) |
+| Open-palm swipe left/right | Browser back / forward (Alt+? / Alt+?) |
+| Fist, hold 1s | Emergency pause |
+| Mouse to top-left corner | PyAutoGUI failsafe ? pauses |
+| `Ctrl+Alt+Esc` | Global pause if optional `pynput` is installed |
+
+States shown in HUD: `IDLE ? FACE_GATED ? CONTROL_ACTIVE`, plus `PAUSED` / `ERROR`. Actions fire **only** in `CONTROL_ACTIVE`.
+
+## Permissions by OS
+- **Camera:** Windows Settings ? Privacy ? Camera; macOS System Settings ? Privacy & Security ? Camera (grant to Terminal/Python); Linux: ensure user has `/dev/video*` access (e.g. `video` group).
+- **Mouse/scroll control (PyAutoGUI):** macOS System Settings ? Privacy & Security ? Accessibility (grant to Terminal/Python); Windows/Linux usually need no extra grant, but run as the same user as the desktop session.
+- **Linux display:** PyAutoGUI needs X11 (XWayland may be limited on Wayland).
+
+## Config
+Edit `config.yaml`: camera index/size, `face_gate.min_face_area_ratio` / `center_tolerance` / `stable_seconds`, gesture hold/pinch/debounce, `scroll.*` (dead-zone, speeds, clamp, cooldown, `smoothing_alpha`), and opt-in `actions.enable_click` / `enable_app_launcher` (app launcher is OS-specific and disruptive, hence off by default).
+
+## Safety design
+- No typing, no shell commands, no file deletion, no password-field interaction.
+- Face lost / multiple faces ? immediately `PAUSED`, no actions.
+- Action cooldowns/rate-limiting, EMA smoothing, gesture debouncing, scroll dead-zone + per-frame clamp.
+- Logs redact any `MUSE_API_KEY` value (see `visual_agent/logging_utils.py`); the core never needs it.
+
+## Tests
+```bash
+pytest -q
+```
+Unit tests cover gesture classification, pinch, scroll dead-zone/clamp, EMA/debounce, face gating, and the state machine ? no camera, display, or API key needed.
+
+## Layout
+`main.py` entry point ? `visual_agent/` (`camera`, `face_gate`, `hand_tracker`, `gestures`, `actions`, `smoothing`, `state_machine`, `config`, `ui`, `logging_utils`) ? `tests/` ? `config.yaml`

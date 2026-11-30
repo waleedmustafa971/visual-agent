@@ -1,0 +1,46 @@
+camera:
+  index: 0
+  width: 640
+  height: 480
+  mirror: true
+face_gate:
+  enabled: true
+  min_face_area_ratio: 0.075
+  center_tolerance: 0.55
+  stable_seconds: 0.9
+hand:
+  max_hands: 1
+  min_detection_confidence: 0.6
+  min_tracking_confidence: 0.6
+gestures:
+  open_palm_hold_seconds: 1.0
+  fist_hold_seconds: 1.0
+  pinch_threshold: 0.41
+  gesture_stable_frames: 5
+  cooldown_ms: 300
+  enable_fist_emergency: true
+scroll:
+  scroll_up_speed: 24.0
+  scroll_down_speed: 18.0
+  dead_zone: 0.02
+  scroll_dead_zone: 0.02
+  max_units_per_frame: 40
+  scroll_cooldown_ms: 120
+  cooldown_ms: 120
+  smoothing_alpha: 0.5
+actions:
+  enable_scroll: true
+  enable_click: true
+  enable_app_launcher: false
+  enable_page_keys: true
+  enable_volume: true
+safety:
+  failsafe: true
+  pause_hotkey: ctrl+alt+esc
+logging:
+  level: INFO
+  log_file: visual_agent.log
+air_mouse:
+  enabled: true
+  margin: 0.15
+  dead_zone_px: 4
