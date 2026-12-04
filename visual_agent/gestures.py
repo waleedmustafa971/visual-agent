@@ -30,14 +30,27 @@ def finger_states(landmarks) -> dict[str,bool]:
 def pinch_distance(landmarks) -> float:
     pts=_pts(landmarks); return _d(pts[4],pts[8])
 
-def pinch_ratio(landmarks) -> float:
-    """Thumb-index distance normalised by hand size (wrist -> middle knuckle).
+def pinch_ratio(landmarks, finger_tip: int = 8) -> float:
+    """Thumb-to-fingertip distance normalised by hand size (wrist -> middle knuckle).
 
-    Scale-invariant: works whether the hand is near or far from the camera,
-    unlike a raw frame-normalised distance.
+    Scale-invariant: works whether the hand is near or far from the camera.
+    Pass MediaPipe *world* landmarks (metric 3D) when available: in 2D image
+    coordinates a finger pointed at the camera is foreshortened, so its tip
+    looks close to the thumb and ordinary pointing was misread as a pinch.
+    finger_tip=8 -> index (left click), 12 -> middle (right click).
     """
     pts=_pts(landmarks); scale=_d(pts[0],pts[9])
-    return pinch_distance(pts)/scale if scale>1e-6 else 1.0
+    return _d(pts[4],pts[finger_tip])/scale if scale>1e-6 else 1.0
+
+def index_curled(landmarks) -> bool:
+    """True when the index tip is folded back toward the palm (fist), so a small
+    thumb-index gap in a fist is not mistaken for a pinch."""
+    pts=_pts(landmarks); wrist=pts[0]
+    return _d(pts[8],wrist) < 0.85*_d(pts[6],wrist)
+
+def palm_center(landmarks):
+    """Stable hand point (wrist + knuckles). Unaffected by finger curls or pinching."""
+    pts=_pts(landmarks); return pts[[0,5,9,13,17]].mean(axis=0)
 
 def hand_center(landmarks):
     pts=_pts(landmarks); return pts.mean(axis=0)
@@ -52,11 +65,14 @@ def compute_features(landmarks, prev_center=None, dt: float = 0.0) -> HandFeatur
     if prev_center is not None and dt>0: vel=(c-np.asarray(prev_center,dtype=float))/dt
     return HandFeatures(finger_states(pts), pinch_distance(pts), c, vel)
 
-def classify_hand(landmarks, pinch_threshold: float = 0.22) -> Gesture:
+def classify_hand(landmarks, pinch_threshold: float = 0.22, world=None) -> Gesture:
+    """Classify a hand pose. `world` = optional metric 3D landmarks (preferred for
+    finger/pinch geometry; image `landmarks` are still used for thumb up/down)."""
     if landmarks is None: return Gesture.NONE
     pts=_pts(landmarks)
-    if pinch_ratio(pts) < pinch_threshold: return Gesture.PINCH
-    s=finger_states(pts)
+    geo=_pts(world) if world is not None else pts
+    if pinch_ratio(geo) < pinch_threshold and not index_curled(geo): return Gesture.PINCH
+    s=finger_states(geo)
     ext=[k for k,v in s.items() if v]
     if s["thumb"] and not any(s[k] for k in ("index","middle","ring","pinky")):
         if pts[4][1] < pts[0][1]-0.12: return Gesture.THUMB_UP
@@ -137,3 +153,28 @@ class SwipeDetector:
         if abs(dx)>abs(dy): return Gesture.SWIPE_RIGHT if dx>0 else Gesture.SWIPE_LEFT
         return Gesture.SWIPE_DOWN if dy>0 else Gesture.SWIPE_UP
     def reset(self): self._hist.clear()
+
+
+class PinchDetector:
+    """Pinch state with hysteresis + frame confirmation (no 5-frame debounce lag).
+
+    Engages when ratio < threshold for `confirm_frames` frames, and releases only
+    when ratio > threshold*release_factor for `confirm_frames` frames. The gap
+    between the two thresholds stops the button chattering when the fingers hover
+    near the threshold -- essential for click-and-drag / drawing.
+    """
+    def __init__(self, threshold: float = 0.30, release_factor: float = 1.4, confirm_frames: int = 2,
+                 press_frames: int | None = None):
+        self.threshold=float(threshold); self.release_factor=float(release_factor)
+        self.confirm=max(1,int(confirm_frames)); self.pinched=False; self._count=0
+        self.press_frames=max(1,int(press_frames)) if press_frames is not None else self.confirm
+    @property
+    def release_threshold(self): return self.threshold*self.release_factor
+    def update(self, ratio) -> bool:
+        if ratio is None:  # hand lost: release immediately (never leave a button stuck down)
+            self.pinched=False; self._count=0; return False
+        want = ratio > self.release_threshold if self.pinched else ratio < self.threshold
+        self._count = self._count+1 if want else 0
+        if self._count>=(self.confirm if self.pinched else self.press_frames): self.pinched=not self.pinched; self._count=0
+        return self.pinched
+    def reset(self): self.pinched=False; self._count=0

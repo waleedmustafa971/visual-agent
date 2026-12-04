@@ -19,7 +19,7 @@ class CalibrationTracker:
             rec["min_face_area_ratio"]=round(_clamp(statistics.median(self.face_areas)*0.65, 0.02, 0.10), 4)
         if len(self.pinch_ratios)>=30:
             ordered=sorted(self.pinch_ratios); p10=ordered[int(0.10*(len(ordered)-1))]
-            rec["pinch_threshold"]=round(_clamp(p10*1.4, 0.15, 0.30), 3)
+            rec["pinch_threshold"]=round(_clamp(p10*1.4, 0.15, 0.40), 3)
         return rec
     def summary(self) -> str:
         face = f"{statistics.median(self.face_areas):.3f}" if self.face_areas else "-"

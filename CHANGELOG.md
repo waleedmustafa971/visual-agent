@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.3.0 (2026-12-04) - Stability, practical air mouse, drawing
+- **Camera no longer "disconnects"**: capture moved to a background thread that always keeps
+  the newest frame (processing no longer waits on the camera: ~13 -> ~30 FPS on this laptop),
+  prefers DirectShow on Windows, and **auto-reconnects** on failed reads / stalls / hung drivers.
+  Previously one failed read ended the program. The HUD shows "CAMERA RECONNECTING" meanwhile.
+- **Face gate stops cutting control**: 2 s grace for brief dropouts (it used to pause on a single
+  missed detection and then wait 0.9 s to re-stabilise), control is kept while your hand covers
+  your face (`hand_keepalive_seconds`), small background faces / false positives are ignored
+  (`secondary_face_ratio`), a palm misdetected as a second face is dropped, and the area minimum was lowered (0.075 -> 0.03) since the short-range
+  model's boxes are tight. Auto-resume window 5 s -> 30 s. `f` toggles the gate live.
+- **Gesture accuracy**: pinch and finger states use MediaPipe *world* (metric 3D) landmarks, so a
+  finger pointed at the camera is no longer misread as a pinch (the cause of random clicks); a fist
+  is no longer read as a pinch; tracking thresholds 0.6 -> 0.5 so fast-moving hands are kept;
+  gesture debounce 5 -> 3 frames; 150 ms hand-loss grace.
+- **Air mouse rewritten** (`airmouse.AirMouseController` + `mouse_driver.MouseDriver`): palm-centre
+  anchor (does not move when you pinch), One Euro filter, active box mapped to the full screen,
+  125 Hz output thread that glides between camera frames, SendInput on Windows.
+  Pinch = button down/up -> click, double-click and **drag**; thumb+middle = right click;
+  V = scroll; fist = hold. Yields to the physical mouse; button always released on hand loss/pause.
+- **Draw mode (`b`)** for Paint: index fingertip steers, index-only = pen down, other poses = pen up.
+- Windows: opts out of background power throttling (EcoQoS) + above-normal priority, so the
+  hand model stays fast while Paint/another app has focus (measured ~55 ms -> ~36 ms on i5-1235U).
+- Palm toggle requires a *still* hand (and 2 s while the air mouse is on).
+- Settings window: face-gate toggle, hand keepalive, air-mouse area / steadiness / responsiveness, draw mode.
+- Pinch threshold reset to 0.30 (new 3D scale; the old 2D 0.41 matched normal pointing).
+- 48 unit tests (camera reconnect with a fake capture, mouse driver with a fake backend,
+  air-mouse click/drag/scroll/draw, One Euro, pinch hysteresis, face-gate keepalive).
+
 ## v0.2.0 (2026-11-30) ? Stability, Tasks API, air mouse, settings
 - Migrated face/hand detection to the MediaPipe **Tasks API** (HandLandmarker + BlazeFace,
   models in `models/` via `download_models.py`) with automatic fallback to legacy solutions.

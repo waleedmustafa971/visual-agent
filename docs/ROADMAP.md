@@ -1,6 +1,12 @@
 # Roadmap / pick up here next time
 
-## Current state (v0.2.0, 2026-11-30)
+## Current state (v0.3.0, 2026-12-04)
+v0.3 fixed camera drops (threaded + auto-reconnect), face-gate cut-outs, false pinch clicks,
+and made the air mouse practical (palm anchor, One Euro, pinch drag, right click, V-scroll)
+with a Draw mode for Paint. 48 unit tests. Next: tune defaults from real-use telemetry
+(`lost_frames=`, `air=` in the log), then the items below (air-mouse v2 drag is done).
+
+## Previous state (v0.2.0, 2026-11-30)
 Working end-to-end on this laptop (Windows, Python 3.12 venv `.venv312`):
 scroll (index / index+middle / three-finger), palm toggle, palm swipes -> page/browser keys,
 thumb volume, pinch click, fist emergency pause, air-mouse mode, practice/calibration,
