@@ -11,6 +11,12 @@
 | `mediapipe has no attribute 'solutions'` | MediaPipe >= 0.10.22 removed the legacy API | Use the Tasks models (default now), or Python 3.10-3.12 + `mediapipe<=0.10.21` for legacy |
 | No camera / permission denied | OS permission or another app holding the camera | Windows Settings > Privacy > Camera; close other camera apps; try `--camera 1` |
 | Python 3.14 install fails | No MediaPipe wheels for 3.14 in this env | Use Python 3.12 (`.venv312` here); Tasks API also works on 3.13 |
+| App closed by itself / "Failed to read camera frame" (<= v0.2) | One failed read ended the loop | v0.3 auto-reconnects; HUD shows "CAMERA RECONNECTING". If it persists, close Teams/Zoom/Camera app, or set `camera.backend: msmf` |
+| Fast movements missed, FPS 9-14 | Camera read + both models on one thread; dim light lowers webcam FPS | v0.3 threaded capture (~30 FPS). In dim rooms set `camera.exposure: -6` (try -5..-7) to lock 30 FPS |
+| Control keeps pausing ("MULTIPLE FACES", "TOO SMALL", hand over face) | Single missed detection paused instantly; tight short-range face boxes | v0.3 grace + hand keepalive + small-face filter; lower `min_face_area_ratio` or press `f` to disable the gate |
+| Air mouse clicks by itself | 2D pinch ratio + threshold 0.41 matched ordinary pointing | v0.3 uses 3D world landmarks, threshold 0.30 with hysteresis; recalibrate with `c` + Enter if needed |
+| Can't draw in Paint | Old air mouse had no button-hold/drag | v0.3: pinch-and-move drags, or press `b` for Draw mode (index finger = pen) |
+| Cursor can't reach screen edges / jitters | Fingertip anchor, frame-wide mapping, fixed EMA | v0.3 palm anchor + active box + One Euro; shrink `air_mouse.region_width/height` to reach edges with less movement |
 | Agent seems paused after tray use | `.agent_pause` flag file left behind | Remove `.agent_pause` / `.agent_quit`, or toggle pause from the tray again |
 
 Diagnostics: `visual_agent.log` contains 2-second telemetry lines

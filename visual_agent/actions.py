@@ -27,8 +27,10 @@ class ActionExecutor:
                 if self.on_failsafe: self.on_failsafe()
             else: log.warning("action failed: %s", e)
             return False
-    def scroll(self, units, can_act) -> bool:
-        if not self.enable_scroll or not units or not self._ready("scroll",can_act,self.scroll_cooldown): return False
+    def scroll(self, units, can_act, force=False) -> bool:
+        """force=True skips the rate limit (air-mouse scroll already meters notches by hand travel)."""
+        if not self.enable_scroll or not units: return False
+        if not self._ready("scroll",can_act,0.0 if force else self.scroll_cooldown): return False
         units=int(units)
         if platform.system()=="Windows":
             def win_scroll():
