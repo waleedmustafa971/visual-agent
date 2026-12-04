@@ -17,7 +17,29 @@ def is_visual_agent(title: str) -> bool:
 
 @dataclass
 class TargetInfo:
-    focused: str=""; hovered: str=""
+    focused: str=""; hovered: str=""; focused_process: str=""; focused_full: str=""
+
+def app_matches(info: "TargetInfo", processes=(), titles=()) -> bool:
+    """True if the focused process name equals one of `processes`, or the full window
+    title contains one of `titles` (case-insensitive). Process names are preferred:
+    a title match on a word like "paint" would also hit browser tabs."""
+    if info is None: return False
+    proc=(info.focused_process or "").lower(); title=(info.focused_full or info.focused or "").lower()
+    if proc and any(proc==str(p).lower().strip() for p in (processes or []) if str(p).strip()): return True
+    return any(str(t).lower() in title for t in (titles or []) if str(t).strip())
+
+def _proc_name(hwnd) -> str:
+    import ctypes, os
+    from ctypes import wintypes
+    pid=wintypes.DWORD(); ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    h=ctypes.windll.kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h: return ""
+    try:
+        buf=ctypes.create_unicode_buffer(520); size=wintypes.DWORD(520)
+        ok=ctypes.windll.kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size))
+        return os.path.basename(buf.value).lower() if ok else ""
+    finally:
+        ctypes.windll.kernel32.CloseHandle(h)
 
 def _win_title(hwnd) -> str:
     import ctypes
@@ -32,10 +54,12 @@ def get_target_info() -> TargetInfo:
     try:
         import ctypes
         fg=ctypes.windll.user32.GetForegroundWindow()
-        pt=ctypes.wintypes.POINT() if hasattr(ctypes,"wintypes") else None
         import ctypes.wintypes as wt
         point=wt.POINT(); ctypes.windll.user32.GetCursorPos(ctypes.byref(point))
         hov=ctypes.windll.user32.WindowFromPoint(point)
-        return TargetInfo(truncate_title(_win_title(fg)), truncate_title(_win_title(hov)))
+        full=_win_title(fg)
+        try: proc=_proc_name(fg)
+        except Exception: proc=""
+        return TargetInfo(truncate_title(full), truncate_title(_win_title(hov)), proc, full)
     except Exception:
         return TargetInfo()

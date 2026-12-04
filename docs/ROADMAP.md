@@ -1,6 +1,12 @@
 # Roadmap / pick up here next time
 
-## Current state (v0.3.0, 2026-12-04)
+## Current state (v0.4.0, 2026-12-04)
+v0.4 added trackpad mode, learned pinch threshold, prediction, rock-sign toggle + global hotkey,
+status pill, auto Draw mode, live settings, run.bat/startup, replay tests (67 tests).
+Remaining ideas: per-app gesture profiles beyond Draw, two-hand support, packaging (PyInstaller),
+real-user replay fixtures (record with `r`).
+
+## Previous state (v0.3.0, 2026-12-04)
 v0.3 fixed camera drops (threaded + auto-reconnect), face-gate cut-outs, false pinch clicks,
 and made the air mouse practical (palm anchor, One Euro, pinch drag, right click, V-scroll)
 with a Draw mode for Paint. 48 unit tests. Next: tune defaults from real-use telemetry

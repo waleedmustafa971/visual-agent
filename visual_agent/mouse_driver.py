@@ -141,6 +141,11 @@ class MouseDriver:
     @property
     def button_down(self) -> bool: return self._down
 
+    def position(self):
+        """Current OS cursor position (or None)."""
+        try: return self._b.position() if self._b else None
+        except Exception: return None
+
     @property
     def overridden(self) -> bool: return time.monotonic() < self._override_until
 

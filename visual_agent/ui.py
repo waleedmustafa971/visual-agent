@@ -23,7 +23,7 @@ def draw_hud(frame, state, gesture, fps, scroll_units=0, face_boxes=None, debug=
         for line in extra_lines[:8]:
             cv2.putText(frame,str(line),(12,y),cv2.FONT_HERSHEY_SIMPLEX,0.5,(255,255,0),1); y+=20
     if debug:
-        cv2.putText(frame,"q quit | d debug | p pause | c practice | m air-mouse | b draw | f face-gate | o settings",(12,h-38),cv2.FONT_HERSHEY_SIMPLEX,0.42,(255,255,255),1)
+        cv2.putText(frame,"q quit | d debug | p pause | c practice | m air | b draw | t trackpad/box | f face | o settings",(12,h-38),cv2.FONT_HERSHEY_SIMPLEX,0.42,(255,255,255),1)
     return frame
 
 
@@ -31,11 +31,13 @@ def draw_air_overlay(frame, region, anchor=None, button_down=False, mode="mouse"
     """Show the air-mouse active box (maps to the whole screen) and the tracked point."""
     try: import cv2
     except ImportError: return frame
-    h,w=frame.shape[:2]; x0,y0,x1,y1=region
+    h,w=frame.shape[:2]
     color=(255,0,255) if mode=="draw" else (255,200,0)
-    cv2.rectangle(frame,(int(x0*w),int(y0*h)),(int(x1*w),int(y1*h)),color,1)
-    cv2.putText(frame,"draw area" if mode=="draw" else "air-mouse area",(int(x0*w)+4,int(y1*h)-6),
-                cv2.FONT_HERSHEY_SIMPLEX,0.4,color,1)
+    if region is not None:  # trackpad mode has no fixed box
+        x0,y0,x1,y1=region
+        cv2.rectangle(frame,(int(x0*w),int(y0*h)),(int(x1*w),int(y1*h)),color,1)
+        cv2.putText(frame,"draw area" if mode=="draw" else "air-mouse area",(int(x0*w)+4,int(y1*h)-6),
+                    cv2.FONT_HERSHEY_SIMPLEX,0.4,color,1)
     if anchor is not None:
         c=(int(anchor[0]*w),int(anchor[1]*h))
         cv2.circle(frame,c,9 if button_down else 6,(0,0,255) if button_down else (0,255,0),-1 if button_down else 2)

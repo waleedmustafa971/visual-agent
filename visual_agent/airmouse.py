@@ -4,8 +4,12 @@ Pure logic (no OS calls) so it is unit-testable; `mouse_driver.MouseDriver`
 turns the output into real cursor movement and button presses.
 
 Mouse mode (default)
-  - Cursor follows the *palm centre* (wrist + knuckles). Unlike the fingertip it
-    does not move when you pinch, so clicks land where you aimed.
+  - Cursor is driven by the *palm centre* (wrist + knuckles). Unlike the fingertip
+    it does not move when you pinch, so clicks land where you aimed.
+  - motion="relative" (trackpad, default): the cursor moves by how far the hand
+    moves, with acceleration -- slow = precise, quick flick = across the screen.
+    Fist = lift (reposition the hand without moving the cursor).
+    motion="absolute": the box on the preview maps to the whole screen.
   - Pinch thumb+index  = left button DOWN, open = UP. Quick pinch = click,
     pinch-and-move = drag (select text, move windows, draw in Paint).
   - Pinch thumb+middle = right click.
@@ -70,10 +74,12 @@ class AirMouseOutput:
     status: str = "IDLE"
     anchor: tuple | None = None   # normalised camera point used (for the HUD)
     pinch: float | None = None    # thumb-index ratio (for the HUD)
+    pinch_sample: float | None = None  # same ratio, only when it is a clean left-pinch reading (for learning)
 
 
 class AirMouseController:
     MODES = ("mouse", "draw")
+    MOTIONS = ("relative", "absolute")
     _PEN_DOWN = frozenset({Gesture.INDEX_ONLY, Gesture.PINCH})
     _PEN_UP = frozenset({Gesture.INDEX_MIDDLE, Gesture.OPEN_PALM, Gesture.THREE_FINGERS, Gesture.FIST,
                          Gesture.THUMB_UP, Gesture.THUMB_DOWN})
@@ -81,7 +87,8 @@ class AirMouseController:
     def __init__(self, screen_w, screen_h, region=(0.29, 0.32, 0.71, 0.68), min_cutoff=1.2, beta=0.02,
                  pinch_threshold=0.28, click_freeze_s=0.15, release_freeze_s=0.10, drag_start_px=20,
                  scroll_step=0.035, scroll_invert=False, mode="mouse", pen_confirm_frames=2, d_cutoff=2.0,
-                 pinch_release_factor=1.3):
+                 pinch_release_factor=1.3, motion="relative", slow_gain=0.4, fast_gain=2.2,
+                 accel_low=300.0, accel_high=2500.0, rest_speed=40.0, prediction_s=0.03):
         self.mapper = AirMouseMapper(screen_w, screen_h, region=region, dead_zone_px=0)
         self.min_cutoff = float(min_cutoff); self.beta = float(beta)
         self.filter = OneEuroFilter(self.min_cutoff, self.beta, float(d_cutoff))
@@ -92,6 +99,15 @@ class AirMouseController:
         self.drag_start_px = float(drag_start_px); self.scroll_step = float(scroll_step)
         self.scroll_invert = bool(scroll_invert); self.pen_confirm = max(1, int(pen_confirm_frames))
         self.mode = mode if mode in self.MODES else "mouse"
+        self.motion = motion if motion in self.MOTIONS else "relative"
+        # trackpad acceleration: gain rises from slow_gain to fast_gain between accel_low and
+        # accel_high (virtual px/s); below rest_speed movement is treated as tracking jitter
+        self.slow_gain = float(slow_gain); self.fast_gain = float(fast_gain)
+        self.accel_low = float(accel_low); self.accel_high = float(accel_high); self.rest_speed = float(rest_speed)
+        self._dt = 0.0
+        # latency hiding: while moving with the button UP, aim slightly ahead along the current
+        # velocity (camera + model add ~80-100 ms). Never used while dragging/drawing (exact strokes).
+        self.prediction_s = max(0.0, float(prediction_s))
         self._reset_state()
 
     # ------------------------------------------------------------------ state
@@ -102,6 +118,8 @@ class AirMouseController:
         self._offset = np.zeros(2)  # keeps the cursor continuous after a hold ends
         self._last_t = None; self._last_target = None
         self._scroll_ref = None; self._pen = False; self._pen_count = 0
+        self._cursor = None; self._prev_filt = None   # trackpad state
+        self._pred_prev = None; self._vel = np.zeros(2)
         self.left.reset(); self.right.reset()
 
     def reset(self):
@@ -110,6 +128,32 @@ class AirMouseController:
     def set_mode(self, mode: str):
         if mode in self.MODES and mode != self.mode:
             self.mode = mode; self.reset()
+
+    def set_motion(self, motion: str):
+        if motion in self.MOTIONS and motion != self.motion:
+            self.motion = motion; self.reset()
+
+    @property
+    def needs_sync(self) -> bool:
+        """Trackpad mode needs the real cursor position to continue from (after start,
+        hand loss, or the user moving the physical mouse)."""
+        return self.mode == "mouse" and self.motion == "relative" and self._cursor is None
+
+    def sync_cursor(self, pos):
+        if pos is None: return
+        self._cursor = np.array(pos, dtype=float); self._last_target = (float(pos[0]), float(pos[1]))
+
+    def set_pinch_threshold(self, threshold: float, release: float | None = None):
+        for d in (self.left, self.right):
+            d.threshold = float(threshold)
+            if release is not None: d.release_factor = max(1.05, float(release) / float(threshold))
+
+    def trackpad_gain(self, speed: float) -> float:
+        """Pointer acceleration curve (speed in virtual px/s)."""
+        s = min(1.0, max(0.0, (speed - self.accel_low) / max(1e-6, self.accel_high - self.accel_low)))
+        s = s * s * (3 - 2 * s)
+        g = self.slow_gain + (self.fast_gain - self.slow_gain) * s
+        return g * min(1.0, max(0.0, (speed - self.rest_speed) / max(1e-6, self.rest_speed)))
 
     def set_region(self, region):
         self.mapper.region = tuple(float(v) for v in region)
@@ -122,6 +166,8 @@ class AirMouseController:
         self.left.update(None); self.right.update(None)
         self._pen = False; self._pen_count = 0; self._scroll_ref = None; self._hold_pt = None
         self._press_raw = None; self._freeze_until = 0.0
+        self._prev_filt = None; self._cursor = None; self.filter.reset()  # re-acquire without a jump
+        self._pred_prev = None; self._vel = np.zeros(2)
         return AirMouseOutput(None, False, False, 0, "NO HAND")
 
     # ------------------------------------------------------------------ helpers
@@ -135,6 +181,17 @@ class AirMouseController:
             self._offset = self._hold_pt - filt  # glide from the pinned point, no jump
             self._hold_pt = None
 
+    def _lead(self, pt, moving: bool):
+        """Predicted point = pt + smoothed velocity * prediction_s (only while freely moving)."""
+        p = np.asarray(pt, dtype=float)
+        if moving and self.prediction_s > 0 and self._pred_prev is not None and self._dt > 0:
+            v = (p - self._pred_prev) / self._dt
+            self._vel = 0.5 * self._vel + 0.5 * v
+        else:
+            self._vel = np.zeros(2)
+        self._pred_prev = p.copy()
+        return p + self._vel * self.prediction_s if moving else p
+
     def _emit(self, pt):
         x = float(min(self.mapper.w - 2, max(2, pt[0]))); y = float(min(self.mapper.h - 2, max(2, pt[1])))
         self._last_target = (x, y)
@@ -147,7 +204,7 @@ class AirMouseController:
         pts = np.asarray(landmarks, dtype=float)
         geo = np.asarray(world, dtype=float) if world is not None else pts
         raw_gesture = gesture if raw_gesture is None else raw_gesture
-        dt = 0.0 if self._last_t is None else max(0.0, now - self._last_t); self._last_t = now
+        dt = 0.0 if self._last_t is None else max(0.0, now - self._last_t); self._last_t = now; self._dt = dt
         # glide the post-hold offset back to zero (~0.25 s time constant)
         if dt > 0 and self._hold_pt is None and not self.left.pinched:
             self._offset *= math.exp(-dt / 0.25)
@@ -156,8 +213,13 @@ class AirMouseController:
         return self._update_mouse(pts, geo, gesture, now)
 
     def _update_mouse(self, pts, geo, gesture, now):
+        rel = self.motion == "relative"
         anchor = palm_center(pts)[:2]
-        raw = np.array(self.mapper.to_screen(anchor[0], anchor[1]))
+        if rel:  # unclamped virtual pixels (same scale as the absolute box) -> deltas never stick at edges
+            x0, y0, x1, y1 = self.mapper.region
+            raw = np.array([anchor[0] * self.mapper.w / max(1e-6, x1 - x0), anchor[1] * self.mapper.h / max(1e-6, y1 - y0)])
+        else:
+            raw = np.array(self.mapper.to_screen(anchor[0], anchor[1]))
         filt = self.filter.update(raw, now)
         r_idx = pinch_ratio(geo, 8); r_mid = pinch_ratio(geo, 12); curled = index_curled(geo)
         # left uses index unless the middle finger is clearly the one touching the thumb
@@ -166,14 +228,20 @@ class AirMouseController:
         right_in = r_mid if (self.right.pinched or (not left and r_mid < r_idx * 0.75)) else 9.9
         was_right = self.right.pinched; right = self.right.update(right_in)
         out = AirMouseOutput(anchor=(float(anchor[0]), float(anchor[1])), pinch=float(r_idx))
+        # learning sample: skip fists (curled index) and thumb+middle pinches, which also shrink r_idx
+        middle_pinching = r_mid < self.right.release_threshold and r_mid < r_idx
+        if left or (not curled and not right and not middle_pinching and gesture != Gesture.FIST):
+            out.pinch_sample = float(r_idx)
 
         if left and not was_left:                      # press: pin cursor so the click lands on target
-            self._hold_at(filt + self._offset); self._freeze_until = now + self.click_freeze_s; self._press_raw = raw.copy()
+            if not rel: self._hold_at(filt + self._offset)
+            self._freeze_until = now + self.click_freeze_s; self._press_raw = raw.copy()
         if was_left and not left:                      # release: brief pin avoids a flick on release
-            self._end_hold(filt); self._hold_pt = np.array(self._last_target if self._last_target else filt)
+            if not rel: self._end_hold(filt); self._hold_pt = np.array(self._last_target if self._last_target else filt)
             self._freeze_until = now + self.release_freeze_s; self._press_raw = None
         if right and not was_right:
-            out.right_click = True; self._hold_at(filt + self._offset); self._freeze_until = now + 0.3
+            out.right_click = True; self._freeze_until = now + 0.3
+            if not rel: self._hold_at(filt + self._offset)
 
         frozen = now < self._freeze_until
         if left and frozen and self._press_raw is not None and np.linalg.norm(raw - self._press_raw) > self.drag_start_px:
@@ -181,14 +249,11 @@ class AirMouseController:
 
         scrolling = (gesture == Gesture.INDEX_MIDDLE) and not left
         fist = (gesture == Gesture.FIST) and not left
+        if rel:
+            return self._finish_relative(out, filt, anchor, left, right, frozen, scrolling, fist)
         if scrolling:
             hold = self._hold_at(filt + self._offset)
-            if self._scroll_ref is None: self._scroll_ref = float(anchor[1])
-            dy = self._scroll_ref - float(anchor[1])   # + when the hand moves up
-            notches = int(dy / self.scroll_step)
-            if notches:
-                self._scroll_ref -= notches * self.scroll_step
-                out.scroll = -notches if self.scroll_invert else notches
+            self._scroll(anchor, out)
             out.target = self._emit(hold); out.status = "SCROLL (move hand up/down)"
         elif fist:
             self._scroll_ref = None
@@ -200,9 +265,41 @@ class AirMouseController:
         else:
             self._scroll_ref = None
             self._end_hold(filt)
-            out.target = self._emit(filt + self._offset)
+            out.target = self._emit(self._lead(filt + self._offset, moving=not left))
             out.status = "DRAG (button held)" if left else "MOVE"
         out.button_down = left
+        return out
+
+    def _scroll(self, anchor, out):
+        if self._scroll_ref is None: self._scroll_ref = float(anchor[1])
+        dy = self._scroll_ref - float(anchor[1])   # + when the hand moves up
+        notches = int(dy / self.scroll_step)
+        if notches:
+            self._scroll_ref -= notches * self.scroll_step
+            out.scroll = -notches if self.scroll_invert else notches
+
+    def _finish_relative(self, out, filt, anchor, left, right, frozen, scrolling, fist):
+        delta = np.zeros(2) if self._prev_filt is None else filt - self._prev_filt
+        self._prev_filt = filt.copy()
+        if self._cursor is None:
+            self._cursor = np.array(self._last_target if self._last_target is not None
+                                    else (self.mapper.w / 2, self.mapper.h / 2), dtype=float)
+        if scrolling:
+            self._scroll(anchor, out); out.status = "SCROLL (move hand up/down)"
+        else:
+            self._scroll_ref = None
+            if fist:
+                out.status = "LIFTED (fist) - reposition your hand"
+            elif frozen:
+                out.status = "CLICK" if left else ("RIGHT CLICK" if right else "MOVE")
+            else:
+                if self._dt > 0:
+                    self._cursor = self._cursor + delta * self.trackpad_gain(float(np.linalg.norm(delta)) / self._dt)
+                out.status = "DRAG (button held)" if left else "MOVE"
+        self._cursor[0] = min(self.mapper.w - 2.0, max(2.0, self._cursor[0]))
+        self._cursor[1] = min(self.mapper.h - 2.0, max(2.0, self._cursor[1]))
+        free = out.status == "MOVE" and not frozen
+        out.target = self._emit(self._lead(self._cursor, moving=free)); out.button_down = left
         return out
 
     def _update_draw(self, pts, geo, raw_gesture, now):

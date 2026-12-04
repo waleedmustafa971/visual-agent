@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 import math, time
+from collections import deque
 import numpy as np
 
 class Gesture(str, Enum):
@@ -10,6 +11,7 @@ class Gesture(str, Enum):
     INDEX_MIDDLE="INDEX_MIDDLE"; PINCH="PINCH"; FIST="FIST"; TWO_FINGER_SWIPE_UP="TWO_FINGER_SWIPE_UP"
     THREE_FINGERS="THREE_FINGERS"; THUMB_UP="THUMB_UP"; THUMB_DOWN="THUMB_DOWN"
     SWIPE_UP="SWIPE_UP"; SWIPE_DOWN="SWIPE_DOWN"; SWIPE_LEFT="SWIPE_LEFT"; SWIPE_RIGHT="SWIPE_RIGHT"
+    ROCK="ROCK"  # index + pinky up, middle + ring down: deliberate on/off toggle
 
 # wrist, thumb, index, middle, ring, pinky (tip, pip/ip)
 FINGERS={"thumb":(4,3),"index":(8,6),"middle":(12,10),"ring":(16,14),"pinky":(20,18)}
@@ -83,6 +85,7 @@ def classify_hand(landmarks, pinch_threshold: float = 0.22, world=None) -> Gestu
     if not ext: return Gesture.FIST
     if s["index"] and not any(s[k] for k in ("middle","ring","pinky")): return Gesture.INDEX_ONLY
     if s["index"] and s["middle"] and not s["ring"] and not s["pinky"]: return Gesture.INDEX_MIDDLE
+    if s["index"] and s["pinky"] and not s["middle"] and not s["ring"]: return Gesture.ROCK
     return Gesture.NONE
 
 class HoldDetector:
@@ -178,3 +181,51 @@ class PinchDetector:
         if self._count>=(self.confirm if self.pinched else self.press_frames): self.pinched=not self.pinched; self._count=0
         return self.pinched
     def reset(self): self.pinched=False; self._count=0
+
+
+class AdaptivePinchThreshold:
+    """Learns this user's pinch threshold online from their own readings.
+
+    Keeps recent thumb-index ratios split by whether the button was down
+    (pinched) or not (open). The threshold is placed between the pinched
+    median and the low tail (10th percentile) of open readings, so it follows
+    the user's real pinch instead of a fixed guess. Safety:
+    - bounded to [lo, hi] and moves at most `max_step` per update (no runaway);
+    - only updates when both groups have enough samples and are clearly
+      separated (gap >= min_gap), otherwise keeps the current value;
+    - release threshold is kept below the open readings so a drag always ends
+      when the hand opens.
+    """
+    def __init__(self, initial=0.28, release_factor=1.3, lo=0.22, hi=0.38, window=900, min_pinch=25,
+                 min_open=150, update_every=15, max_step=0.01, margin=0.45, min_gap=0.06):
+        self.lo=float(lo); self.hi=float(hi); self.release_factor=float(release_factor)
+        self.threshold=min(self.hi,max(self.lo,float(initial))); self.release=self.threshold*self.release_factor
+        self._pinch=deque(maxlen=max(50,window//3)); self._open=deque(maxlen=window)
+        self.min_pinch=int(min_pinch); self.min_open=int(min_open); self.update_every=max(1,int(update_every))
+        self.max_step=float(max_step); self.margin=float(margin); self.min_gap=float(min_gap)
+        self._n=0; self.learned=False; self.pinch_level=None; self.open_level=None
+    def observe(self, ratio, pinched: bool) -> bool:
+        """Feed one fresh-frame reading. Returns True when the threshold changed."""
+        if ratio is None or not (0.0 < float(ratio) < 3.0): return False
+        (self._pinch if pinched else self._open).append(float(ratio)); self._n+=1
+        if self._n % self.update_every or len(self._pinch)<self.min_pinch or len(self._open)<self.min_open:
+            return False
+        P=float(np.median(self._pinch)); O=float(np.percentile(self._open,10))
+        self.pinch_level=P; self.open_level=O
+        if O-P < self.min_gap: return False          # not clearly separated: keep current
+        target=min(self.hi,max(self.lo,P+(O-P)*self.margin))
+        old=self.threshold
+        self.threshold=old+max(-self.max_step,min(self.max_step,target-old))
+        self.release=max(self.threshold+0.03, min(self.threshold*self.release_factor, O-0.01))
+        self.learned=True
+        return abs(self.threshold-old)>1e-9
+    def state(self) -> dict:
+        return {"threshold": round(self.threshold,4), "release": round(self.release,4),
+                "pinch_level": None if self.pinch_level is None else round(self.pinch_level,4),
+                "open_level": None if self.open_level is None else round(self.open_level,4)}
+    def load(self, data: dict):
+        t=data.get("threshold")
+        if isinstance(t,(int,float)):
+            self.threshold=min(self.hi,max(self.lo,float(t)))
+            r=data.get("release")
+            self.release=float(r) if isinstance(r,(int,float)) and r>self.threshold else self.threshold*self.release_factor

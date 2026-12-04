@@ -27,7 +27,8 @@ gestures:
   gesture_stable_frames: 3
   cooldown_ms: 300
   enable_fist_emergency: true
-  palm_hold_max_speed: 0.25     # palm toggle only counts while the hand is held still
+  palm_hold_max_speed: 0.25     # toggle only counts while the hand is held still
+  toggle_gesture: rock          # rock (index+pinky up, hard to do by accident) | open_palm
 scroll:
   scroll_up_speed: 24.0
   scroll_down_speed: 18.0
@@ -46,6 +47,17 @@ actions:
 air_mouse:
   enabled: true
   mode: mouse                   # mouse | draw  (draw = index finger paints; key b)
+  motion: relative              # relative = trackpad with acceleration (fist = lift) | absolute = box maps to screen (key t)
+  trackpad_slow_gain: 0.4       # slow moves: lower = more precise
+  trackpad_fast_gain: 2.2       # quick flicks: higher = farther
+  trackpad_accel_low: 300
+  trackpad_accel_high: 2500
+  trackpad_rest_speed: 40       # hand movement below this is ignored as jitter
+  adaptive_pinch: true          # learn your pinch threshold while you use it (saved to pinch_profile.json)
+  prediction_ms: 30             # aim this far ahead while moving (hides camera lag); 0 = off
+  auto_draw: true               # switch to Draw mode when a paint app is focused
+  auto_draw_processes: [mspaint.exe, paintdotnet.exe, krita.exe, mypaint.exe, ms-whiteboard-cmd.exe, whiteboard.exe]
+  auto_draw_titles: [excalidraw, tldraw, whiteboard]
   region_width: 0.42            # active box in the camera frame mapped to the whole screen
   region_height: 0.36
   region_center_x: 0.5
@@ -63,6 +75,8 @@ air_mouse:
   palm_toggle_seconds: 2.0     # open palm held still this long turns control off while air mouse is on
 state:
   resume_window_seconds: 30.0
+ui:
+  status_overlay: true          # small always-on-top status pill (key s)
 safety:
   failsafe: true
   pause_hotkey: ctrl+alt+esc

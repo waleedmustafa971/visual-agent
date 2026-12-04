@@ -1,6 +1,6 @@
 import numpy as np
 from visual_agent.airmouse import AirMouseController, region_from_size
-from visual_agent.gestures import Gesture, PinchDetector, classify_hand, index_curled, pinch_ratio
+from visual_agent.gestures import AdaptivePinchThreshold, Gesture, PinchDetector, classify_hand, index_curled, pinch_ratio
 from visual_agent.smoothing import OneEuroFilter
 
 def hand(cx=0.5, cy=0.5, pinch=False, middle_pinch=False, curl_index=False):
@@ -49,7 +49,7 @@ def run(ctrl, frames, t0=0.0, gesture=Gesture.NONE):
     return out, t0+len(frames)/30
 
 def test_mouse_mode_moves_and_click_lands_where_aimed():
-    c=AirMouseController(1000, 1000, region=(0.25,0.25,0.75,0.75))
+    c=AirMouseController(1000, 1000, region=(0.25,0.25,0.75,0.75), motion="absolute")
     out,t=run(c,[hand(0.5,0.5)]*20)
     assert out.status=="MOVE" and not out.button_down and abs(out.target[0]-500)<40
     aim=out.target
@@ -60,7 +60,7 @@ def test_mouse_mode_moves_and_click_lands_where_aimed():
     assert not out.button_down
 
 def test_pinch_and_move_drags():
-    c=AirMouseController(1000, 1000, region=(0.25,0.25,0.75,0.75))
+    c=AirMouseController(1000, 1000, region=(0.25,0.25,0.75,0.75), motion="absolute")
     out,t=run(c,[hand(0.4,0.5)]*20); start=out.target
     out,t=run(c,[hand(0.4,0.5,pinch=True)]*3, t); assert out.button_down
     out,t=run(c,[hand(0.4+0.01*i,0.5,pinch=True) for i in range(20)], t)
@@ -97,3 +97,78 @@ def test_press_registers_on_first_pinched_frame():
     c=AirMouseController(1000, 1000)
     run(c,[hand()]*10)
     assert c.update(hand(pinch=True), None, Gesture.NONE, None, 1.0).button_down
+
+
+# ---------------- trackpad (relative) mode
+def track(c, xs, t0=0.0, gesture=Gesture.NONE, pinch=False, fps=30):
+    out=None
+    for i,x in enumerate(xs): out=c.update(hand(x,0.5,pinch=pinch), None, gesture, None, t0+i/fps)
+    return out, t0+len(xs)/fps
+
+def test_trackpad_still_hand_keeps_cursor_still():
+    c=AirMouseController(1920,1080); c.sync_cursor((800,500))
+    rng=np.random.default_rng(0)
+    out,_=track(c,[0.5+rng.normal(0,0.001) for _ in range(60)])
+    assert abs(out.target[0]-800)<=6 and out.status=="MOVE"
+
+def test_trackpad_acceleration_fast_goes_farther_than_slow():
+    def travel(frames):
+        c=AirMouseController(1920,1080); c.sync_cursor((400,500))
+        track(c,[0.4]*15)
+        out,_=track(c,[0.4+0.08*min(1,i/frames) for i in range(30)], 0.5)
+        return out.target[0]-400
+    slow, fast = travel(20), travel(4)       # same 8% hand travel, 0.66 s vs 0.13 s
+    assert slow > 60 and fast > 2*slow
+
+def test_trackpad_fist_lifts_and_hand_loss_resyncs():
+    c=AirMouseController(1920,1080); c.sync_cursor((900,500))
+    track(c,[0.5]*10)
+    out,t=track(c,[0.5-0.01*i for i in range(15)], 1.0, gesture=Gesture.FIST)
+    assert abs(out.target[0]-900)<=2 and out.status.startswith("LIFTED")
+    c.lost(); assert c.needs_sync
+    c.sync_cursor((300,300)); out,_=track(c,[0.2]*5, 3.0)
+    assert abs(out.target[0]-300)<=2              # continues from the real cursor, no jump
+
+def test_trackpad_click_stays_put_and_edges_do_not_stick():
+    c=AirMouseController(1920,1080); c.sync_cursor((1000,500))
+    track(c,[0.5]*10)
+    out,t=track(c,[0.5]*3, 1.0, pinch=True)
+    assert out.button_down and abs(out.target[0]-1000)<=2
+    track(c,[0.5]*3, t)                           # release
+    c2=AirMouseController(1920,1080); c2.sync_cursor((1900,500))
+    track(c2,[0.5]*5); out,t=track(c2,[0.5+0.02*i for i in range(10)], 0.5)
+    assert out.target[0]==1918                    # pinned at the edge...
+    out,_=track(c2,[0.7-0.02*i for i in range(10)], t)
+    assert out.target[0] < 1800                   # ...but moving back responds immediately
+
+# ---------------- adaptive pinch threshold
+def test_adaptive_threshold_learns_between_users_clusters():
+    a=AdaptivePinchThreshold(initial=0.28, lo=0.22, hi=0.38, update_every=5, max_step=0.01)
+    rng=np.random.default_rng(1)
+    for _ in range(40):                           # this user's pinches ~0.30, open hand ~0.45+
+        for _ in range(10): a.observe(rng.normal(0.30,0.02), True)
+        for _ in range(40): a.observe(rng.normal(0.55,0.06), False)
+    assert a.learned and 0.32 < a.threshold < 0.40
+    assert a.release < a.open_level               # opening the hand always ends a drag
+
+def test_adaptive_threshold_ignores_unseparated_data_and_stays_bounded():
+    a=AdaptivePinchThreshold(initial=0.28, update_every=5)
+    for i in range(600): a.observe(0.30+0.001*(i%5), i%5==0)   # pinched == open: no signal
+    assert a.threshold==0.28 and not a.learned
+    b=AdaptivePinchThreshold(initial=0.28, lo=0.22, hi=0.38, update_every=1, max_step=0.01)
+    for _ in range(3000): b.observe(0.05, True); b.observe(0.9, False)
+    assert b.threshold<=0.38
+    first=AdaptivePinchThreshold(initial=0.28, update_every=1, max_step=0.01)
+    for _ in range(200): first.observe(0.10, True)
+    for _ in range(200): first.observe(0.90, False)
+    assert first.threshold<=0.38
+
+def test_adaptive_profile_roundtrip_and_clean_samples():
+    a=AdaptivePinchThreshold(initial=0.28); a.load({"threshold":0.31,"release":0.40})
+    assert a.threshold==0.31 and a.release==0.40
+    a.load({"threshold":0.99}); assert a.threshold==a.hi
+    c=AirMouseController(1000,1000)
+    run(c,[hand()]*5)
+    fist=hand(pinch=True, curl_index=True); fist[4]=fist[8]+[0.005,0,0]
+    assert c.update(fist, None, Gesture.FIST, None, 1.0).pinch_sample is None
+    assert c.update(hand(), None, Gesture.NONE, None, 1.1).pinch_sample is not None

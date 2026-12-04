@@ -27,3 +27,5 @@ app.*.log
 smoke*.log
 diag*.log
 .tray.lock
+pinch_profile.json
+recordings/
