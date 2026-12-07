@@ -29,3 +29,4 @@ diag*.log
 .tray.lock
 pinch_profile.json
 recordings/
+drawings/

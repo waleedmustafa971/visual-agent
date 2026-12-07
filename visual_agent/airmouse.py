@@ -25,6 +25,7 @@ Draw mode (for Paint / whiteboards; key `b`)
 from __future__ import annotations
 from dataclasses import dataclass
 import math
+from collections import deque
 import numpy as np
 from .gestures import Gesture, PinchDetector, index_curled, palm_center, pinch_ratio
 from .smoothing import OneEuroFilter
@@ -88,13 +89,25 @@ class AirMouseController:
                  pinch_threshold=0.28, click_freeze_s=0.15, release_freeze_s=0.10, drag_start_px=20,
                  scroll_step=0.035, scroll_invert=False, mode="mouse", pen_confirm_frames=2, d_cutoff=2.0,
                  pinch_release_factor=1.3, motion="relative", slow_gain=0.4, fast_gain=2.2,
-                 accel_low=300.0, accel_high=2500.0, rest_speed=40.0, prediction_s=0.03):
+                 accel_low=300.0, accel_high=2500.0, rest_speed=40.0, prediction_s=0.03, draw_pen="pinch",
+                 anchor="palm"):
         self.mapper = AirMouseMapper(screen_w, screen_h, region=region, dead_zone_px=0)
         self.min_cutoff = float(min_cutoff); self.beta = float(beta)
         self.filter = OneEuroFilter(self.min_cutoff, self.beta, float(d_cutoff))
         # press registers on the first pinched frame (click on time); release needs 2 frames (no chatter)
         self.left = PinchDetector(pinch_threshold, pinch_release_factor, confirm_frames=2, press_frames=1)
         self.right = PinchDetector(pinch_threshold, pinch_release_factor, confirm_frames=2, press_frames=2)
+        # Draw mode pen. "pinch": thumb+index pinch = pen down, open = up (a clear start/end for every
+        # stroke). "point": index finger only = pen down (a half-raised middle finger still reads as
+        # INDEX_ONLY, so strokes tended to join into one line). Wide hysteresis keeps strokes whole.
+        self.draw_pen = "point" if str(draw_pen).lower() == "point" else "pinch"
+        # Mouse-mode anchor. "palm" (desktop): steady, unaffected by pinching. "nib" (AR apps): the
+        # point between thumb and index, so the cursor sits where you see your fingers touch; it drifts
+        # while the fingers close, so a press is pinned where the nib was just before the pinch began.
+        # "tip" (AR apps): the index fingertip, so pointing at something puts the cursor on it.
+        self.anchor_mode = str(anchor).lower() if str(anchor).lower() in ("nib", "tip") else "palm"
+        self.prepress_s = 0.12
+        self.pen_pinch = PinchDetector(pinch_threshold, 1.5, confirm_frames=2, press_frames=2)
         self.click_freeze_s = float(click_freeze_s); self.release_freeze_s = float(release_freeze_s)
         self.drag_start_px = float(drag_start_px); self.scroll_step = float(scroll_step)
         self.scroll_invert = bool(scroll_invert); self.pen_confirm = max(1, int(pen_confirm_frames))
@@ -120,7 +133,8 @@ class AirMouseController:
         self._scroll_ref = None; self._pen = False; self._pen_count = 0
         self._cursor = None; self._prev_filt = None   # trackpad state
         self._pred_prev = None; self._vel = np.zeros(2)
-        self.left.reset(); self.right.reset()
+        self._hist = deque(maxlen=32)   # (t, filtered screen point): pre-press pin for the nib anchor
+        self.left.reset(); self.right.reset(); self.pen_pinch.reset()
 
     def reset(self):
         self._reset_state(); self.filter.reset()
@@ -147,6 +161,7 @@ class AirMouseController:
         for d in (self.left, self.right):
             d.threshold = float(threshold)
             if release is not None: d.release_factor = max(1.05, float(release) / float(threshold))
+        self.pen_pinch.threshold = float(threshold)
 
     def trackpad_gain(self, speed: float) -> float:
         """Pointer acceleration curve (speed in virtual px/s)."""
@@ -163,7 +178,7 @@ class AirMouseController:
 
     def lost(self) -> AirMouseOutput:
         """Hand not visible: release everything, leave the cursor where it is."""
-        self.left.update(None); self.right.update(None)
+        self.left.update(None); self.right.update(None); self.pen_pinch.update(None)
         self._pen = False; self._pen_count = 0; self._scroll_ref = None; self._hold_pt = None
         self._press_raw = None; self._freeze_until = 0.0
         self._prev_filt = None; self._cursor = None; self.filter.reset()  # re-acquire without a jump
@@ -214,7 +229,8 @@ class AirMouseController:
 
     def _update_mouse(self, pts, geo, gesture, now):
         rel = self.motion == "relative"
-        anchor = palm_center(pts)[:2]
+        anchor = (palm_center(pts)[:2] if self.anchor_mode == "palm" else
+                  pts[8][:2] if self.anchor_mode == "tip" else (pts[4][:2] + pts[8][:2]) / 2)
         if rel:  # unclamped virtual pixels (same scale as the absolute box) -> deltas never stick at edges
             x0, y0, x1, y1 = self.mapper.region
             raw = np.array([anchor[0] * self.mapper.w / max(1e-6, x1 - x0), anchor[1] * self.mapper.h / max(1e-6, y1 - y0)])
@@ -233,6 +249,12 @@ class AirMouseController:
         if left or (not curled and not right and not middle_pinching and gesture != Gesture.FIST):
             out.pinch_sample = float(r_idx)
 
+        if self.anchor_mode in ("nib", "tip") and not rel:
+            if left and not was_left:
+                # pin at the nib position from just before the fingers started closing
+                past = [p for t, p in self._hist if t >= now - self.prepress_s]
+                self._hold_pt = np.array(past[0] if past else filt + self._offset, dtype=float)
+            if not left: self._hist.append((now, (filt + self._offset).copy()))
         if left and not was_left:                      # press: pin cursor so the click lands on target
             if not rel: self._hold_at(filt + self._offset)
             self._freeze_until = now + self.click_freeze_s; self._press_raw = raw.copy()
@@ -303,6 +325,7 @@ class AirMouseController:
         return out
 
     def _update_draw(self, pts, geo, raw_gesture, now):
+        if self.draw_pen == "pinch": return self._update_draw_pinch(pts, geo, raw_gesture, now)
         tip = pts[8][:2]
         raw = np.array(self.mapper.to_screen(tip[0], tip[1]))
         filt = self.filter.update(raw, now)
@@ -320,3 +343,16 @@ class AirMouseController:
         return AirMouseOutput(target, self._pen, False, 0,
                               "DRAW: PEN DOWN (drawing)" if self._pen else "DRAW: PEN UP (index only = draw)",
                               (float(tip[0]), float(tip[1])), float(pinch_ratio(geo, 8)))
+
+    def _update_draw_pinch(self, pts, geo, raw_gesture, now):
+        # nib = midpoint of thumb and index tips: it barely moves as the pinch opens/closes,
+        # so strokes start and end where you aimed (no tail when you let go)
+        nib = (pts[4][:2] + pts[8][:2]) / 2
+        filt = self.filter.update(np.array(self.mapper.to_screen(nib[0], nib[1])), now)
+        ratio = float(pinch_ratio(geo, 8))
+        self._pen = self.pen_pinch.update(ratio) and raw_gesture != Gesture.FIST   # a fist is not a pen grip
+        self._end_hold(filt)
+        target = self._emit(filt + self._offset)
+        return AirMouseOutput(target, self._pen, False, 0,
+                              "DRAW: PEN DOWN (open fingers to stop)" if self._pen else "DRAW: PEN UP (pinch = draw)",
+                              (float(nib[0]), float(nib[1])), ratio)

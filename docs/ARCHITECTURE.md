@@ -17,6 +17,8 @@
 6. `state_machine.VisualAgentStateMachine`: IDLE -> FACE_GATED -> CONTROL_ACTIVE, PAUSED on
    face loss (auto-resume to CONTROL_ACTIVE if the face returns within 5s), ERROR.
    **Actions only ever fire in CONTROL_ACTIVE and never in practice mode.**
+6b. `ar_panel.ARPanel.update()` gets the index fingertip + raw gesture. While it *captures* the hand
+   (menu/tool open, or the finger resting on TOOLS) the desktop action step below is skipped.
 7. `actions.ActionExecutor` performs the OS action (see platform notes) with per-action
    cooldowns. Everything else is display: `ui.draw_hud()` + optional practice/target overlays.
 
@@ -33,6 +35,9 @@
 | `visual_agent/calibration.py` | Practice-mode sample collection -> threshold recommendations |
 | `visual_agent/target_window.py` | Focused vs hovered window titles (Windows ctypes) |
 | `visual_agent/airmouse.py` | Fingertip -> screen mapping with dead-zone |
+| `visual_agent/apps.py` | Window helpers: find an app's windows, preview-visibility check |
+| `visual_agent/ar_app.py` | Windows apps in AR: launch/find, live capture, real window kept exactly behind the camera-view panel, click-through topmost preview |
+| `visual_agent/ar_panel.py` | AR control panel in the preview: dwell-touch launcher, Tools menu, drawing sheet tool |
 | `visual_agent/config.py` | YAML load/save with defaults; `MUSE_API_KEY` env-only accessor |
 | `visual_agent/logging_utils.py` | Logging with secret redaction |
 | `visual_agent/ui.py` | HUD rendering |

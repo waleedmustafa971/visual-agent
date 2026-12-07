@@ -80,7 +80,7 @@ def test_right_click_and_scroll_and_hand_lost():
     lost=c2.lost(); assert lost.target is None and not lost.button_down
 
 def test_draw_mode_pen_follows_index_pose():
-    c=AirMouseController(1000, 1000, region=(0.25,0.25,0.75,0.75), mode="draw")
+    c=AirMouseController(1000, 1000, region=(0.25,0.25,0.75,0.75), mode="draw", draw_pen="point")
     o=None
     for i in range(3): o=c.update(hand(), None, Gesture.INDEX_ONLY, Gesture.INDEX_ONLY, i/30)
     assert o.button_down and o.status.startswith("DRAW: PEN DOWN")
@@ -172,3 +172,29 @@ def test_adaptive_profile_roundtrip_and_clean_samples():
     fist=hand(pinch=True, curl_index=True); fist[4]=fist[8]+[0.005,0,0]
     assert c.update(fist, None, Gesture.FIST, None, 1.0).pinch_sample is None
     assert c.update(hand(), None, Gesture.NONE, None, 1.1).pinch_sample is not None
+
+
+def _pinch_hand(ratio_open, x=0.5, y=0.5):
+    """Hand whose thumb-index gap is small (pinched) or wide (open); middle/ring/pinky curled."""
+    pts=np.zeros((21,3)); pts[:,0]=x; pts[:,1]=y+0.05
+    pts[0]=[x,y+0.15,0]; pts[9]=[x,y,0]                 # hand size (wrist -> middle knuckle) = 0.15
+    pts[6]=[x+0.02,y-0.05,0]; pts[8]=[x+0.03,y-0.10,0]  # index extended
+    gap=0.15*ratio_open; pts[4]=[pts[8][0]-gap,pts[8][1],0]; pts[3]=[x-0.03,y,0]
+    return pts
+
+
+def test_draw_mode_pinch_pen_down_and_open_lifts():
+    c=AirMouseController(1000, 1000, region=(0.25,0.25,0.75,0.75), mode="draw")
+    assert c.draw_pen == "pinch"
+    states=[c.update(_pinch_hand(0.10),None,Gesture.PINCH,Gesture.PINCH,i/30).button_down for i in range(6)]
+    assert states[-1] and not states[0]                   # needs 2 frames: no 1-frame blips
+    wobble=[c.update(_pinch_hand(r),None,Gesture.PINCH,Gesture.PINCH,(6+i)/30).button_down
+            for i,r in enumerate([0.33,0.38,0.31,0.36]*3)]
+    assert all(wobble)                                     # drifting under 1.5x threshold keeps the stroke
+    ups=[c.update(_pinch_hand(0.80),None,Gesture.INDEX_ONLY,Gesture.INDEX_ONLY,(20+i)/30).button_down for i in range(4)]
+    assert not ups[-1]                                     # open fingers = pen up, even while pointing
+
+
+def test_draw_mode_pinch_ignores_fist():
+    c=AirMouseController(1000, 1000, region=(0.25,0.25,0.75,0.75), mode="draw")
+    assert not any(c.update(_pinch_hand(0.10),None,Gesture.FIST,Gesture.FIST,i/30).button_down for i in range(8))

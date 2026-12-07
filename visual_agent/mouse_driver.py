@@ -95,7 +95,7 @@ class MouseDriver:
                  on_failsafe=None, backend=None):
         self.period = 1.0 / max(30.0, float(rate_hz)); self.follow = min(1.0, max(0.05, float(follow)))
         self.override_px = float(override_px); self.on_failsafe = on_failsafe
-        self._lock = threading.Lock(); self._target = None; self._want_down = False; self._right = 0
+        self._lock = threading.Lock(); self._target = None; self._want_down = False; self._right = 0; self._left = 0
         self._down = False; self._cur = None; self._last_sent = None; self._override_until = 0.0
         self._running = False; self._thread = None; self.available = True
         self._beat = time.monotonic(); self.watchdog_s = 0.5; self._watchdog_fired = False
@@ -134,9 +134,13 @@ class MouseDriver:
     def right_click(self):
         with self._lock: self._right += 1
 
+    def click(self):
+        """One left click at the cursor's current position (hold-to-click in AR apps)."""
+        with self._lock: self._left += 1
+
     def release(self):
         """Stop moving and lift the button (call whenever control is not active)."""
-        with self._lock: self._target = None; self._want_down = False; self._right = 0
+        with self._lock: self._target = None; self._want_down = False; self._right = 0; self._left = 0
 
     @property
     def button_down(self) -> bool: return self._down
@@ -176,6 +180,7 @@ class MouseDriver:
     def _tick(self, now: float):
         with self._lock:
             target = self._target; want_down = self._want_down; rights = self._right; self._right = 0
+            lefts = self._left; self._left = 0
         pos = self._b.position()
         if pos == (0, 0):  # failsafe corner (the air mouse never goes below 2 px)
             self.release(); self._apply_button(False); self._last_sent = None
@@ -205,6 +210,8 @@ class MouseDriver:
                 if (ix, iy) != self._last_sent:
                     self._b.move(ix, iy); self._last_sent = (ix, iy)
         self._apply_button(want_down)
+        if lefts and not self._down and now >= self._override_until:
+            self._b.button(True); self._b.button(False)
         for _ in range(min(rights, 2)):
             if now < self._override_until: break
             self._b.button(True, right=True); self._b.button(False, right=True)

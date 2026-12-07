@@ -1,5 +1,11 @@
 # Roadmap / pick up here next time
 
+## Current state (v0.5.0, 2026-12-07)
+v0.5 added the AR control panel (TOOLS button in the preview, point + hold to touch) with a
+drawing-sheet tool. Adding a tool = add it to `ar_panel.TOOLS`, open it in `ARPanel._open_tool`,
+give it buttons in `ARPanel.buttons()` and a renderer. Tool ideas: sticky notes, calculator,
+timer, colour picker from the camera image, shape snapping on the sheet, undo.
+
 ## Current state (v0.4.0, 2026-12-04)
 v0.4 added trackpad mode, learned pinch threshold, prediction, rock-sign toggle + global hotkey,
 status pill, auto Draw mode, live settings, run.bat/startup, replay tests (67 tests).
