@@ -23,7 +23,7 @@ def draw_hud(frame, state, gesture, fps, scroll_units=0, face_boxes=None, debug=
         for line in extra_lines[:8]:
             cv2.putText(frame,str(line),(12,y),cv2.FONT_HERSHEY_SIMPLEX,0.5,(255,255,0),1); y+=20
     if debug:
-        cv2.putText(frame,"q quit | d debug | p pause | c practice | m air | b draw | t trackpad/box | f face | o settings",(12,h-38),cv2.FONT_HERSHEY_SIMPLEX,0.42,(255,255,255),1)
+        cv2.putText(frame,"q quit | d debug | p pause | c practice | m air | b draw | t trackpad | f face | a AR | o settings",(12,h-38),cv2.FONT_HERSHEY_SIMPLEX,0.42,(255,255,255),1)
     return frame
 
 

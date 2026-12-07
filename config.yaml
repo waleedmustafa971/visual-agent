@@ -56,6 +56,7 @@ air_mouse:
   adaptive_pinch: true          # learn your pinch threshold while you use it (saved to pinch_profile.json)
   prediction_ms: 30             # aim this far ahead while moving (hides camera lag); 0 = off
   auto_draw: true               # switch to Draw mode when a paint app is focused
+  draw_pen: pinch               # Draw mode: pinch = pen down, open = up | point = index finger draws
   auto_draw_processes: [mspaint.exe, paintdotnet.exe, krita.exe, mypaint.exe, ms-whiteboard-cmd.exe, whiteboard.exe]
   auto_draw_titles: [excalidraw, tldraw, whiteboard]
   region_width: 0.42            # active box in the camera frame mapped to the whole screen
@@ -77,6 +78,15 @@ state:
   resume_window_seconds: 30.0
 ui:
   status_overlay: true          # small always-on-top status pill (key s)
+ar_panel:                       # AR control panel inside the camera preview (key a)
+  enabled: true
+  dwell_seconds: 0.6            # point + hold this long on a button to touch it
+  pen: pinch                    # drawing sheet: pinch = draw, open = stop | point = index finger draws
+  tools: [windows, paint, sheet]   # Tools menu: windows (open-windows picker) | paint (Windows Paint in AR) | sheet
+  app_scale: 1.85               # AR apps: camera view is enlarged this much (grows further if the app needs it)
+  app_dwell_seconds: 0.7        # AR apps: point + hold this long = click (pinch + move still draws / drags)
+  sheet_opacity: 0.82           # drawing sheet: 1.0 = solid paper, lower = see the camera through it
+  save_dir: drawings            # Save on the sheet writes PNGs here
 safety:
   failsafe: true
   pause_hotkey: ctrl+alt+esc

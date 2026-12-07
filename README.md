@@ -38,6 +38,21 @@ Run `python download_models.py` once to fetch the local Tasks models (~8 MB, fro
   - Touch the physical mouse and the air mouse yields for 1 s. Hand lost = button released.
 - Press `b`: **Draw mode** for Paint / whiteboards: the cursor follows your **index fingertip**; **index finger only = pen down (draws)**, two fingers / open hand = pen up (move without drawing). Press `b` again for normal mouse mode.
 - Press `f`: face gate on/off (live).
+- **AR control panel** (key `a` to hide/show): a **TOOLS** button floats in the top right of the camera
+  preview. *Touch* it by pointing your index finger at it and holding still ~0.6 s (a ring fills).
+  The Tools menu opens. **Open windows** shows a frosted-glass panel with live thumbnails of your open
+  windows (like Vision Pro / Quest): point + hold one to take it into AR; it works exactly like Paint below
+  and goes back to its original place and size when you close it. **Windows Paint** opens the *real* Paint as a window **inside the camera view**:
+  you see the live app with your hand over it, and use it with your hand: **point + hold still = click**
+  (a ring fills at the cursor, like the AR buttons; `ar_panel.app_dwell_seconds`), **pinch and move =
+  draw / drag**, **two fingers = scroll**. The cursor is your index fingertip. Point + hold **CLOSE** (top right) to leave; closing Paint also ends it. While an app is
+  open the camera window is enlarged (`ar_panel.app_scale`), stays on top and lets clicks pass through
+  to the real app, which sits exactly behind the panel; the cursor cannot leave the app.
+  **Drawing sheet**: a translucent sheet inside the camera view:
+  **pinch thumb + index = draw, open the pinch = stop** (point = move without drawing;
+  `ar_panel.pen: point` restores index-finger drawing). Toolbar (touch the same way): colours,
+  size, eraser, clear (hold longer), **save** (PNG in `drawings/`), close. While the panel is open,
+  desktop control (air mouse, scroll, clicks) is paused so you never click what is behind the preview.
 - **Status pill**: a small always-on-top, click-through pill at the top of the screen shows ON/OFF, trackpad/draw and button state while you work in other apps (`s` hides it).
 - **Auto Draw mode**: focusing Paint (or Paint.NET, Krita, Whiteboard, Excalidraw/tldraw tabs) switches the air mouse to Draw mode and back when you leave (`air_mouse.auto_draw`, `auto_draw_processes`, `auto_draw_titles`). Pressing `b` overrides it until focus changes.
 - **Live settings**: edits to `config.yaml` (or Save in the settings window) are applied within ~1 s without restarting (camera / hand-model settings on next start).
@@ -68,6 +83,7 @@ python main.py            # or: python main.py --camera 1
 | `s` | Status pill on/off |
 | `r` | Record landmarks for replay tests (no video) |
 | `f` | Face gate on/off |
+| `a` | AR control panel on/off |
 | `o` | Open settings window |
 | **Rock sign** (index + pinky up), held still 1s | Toggle control ON/OFF (only when face-gated). `gestures.toggle_gesture: open_palm` restores the old palm toggle |
 | `Ctrl+Alt+Esc` (from any app) | Pause / resume |

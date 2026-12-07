@@ -1,5 +1,60 @@
 # Changelog
 
+## v0.5.0 (2026-12-07) - AR control panel + drawing sheet
+- **AR control panel** in the camera preview (`visual_agent/ar_panel.py`, `ar_panel` config, key `a`):
+  a floating **TOOLS** button at the top right. *Touch* = point with your index finger (index only,
+  or index + middle) and hold still for `dwell_seconds` (a ring or bar fills while you hold); open hand,
+  fist and pinch never touch. Touching TOOLS opens the Tools menu; the X closes it.
+- **Starter tool: Drawing sheet**: a translucent paper sheet floating in the camera view.
+  Index finger only = draw, two fingers / open hand = move without drawing (pen down/up needs 2
+  frames, so one misread frame never starts or breaks a stroke; fingertip filtered with One Euro).
+  Toolbar: 5 colours, pen size (S/M/L), eraser, clear (longer hold), save PNG to `drawings/`
+  (git-ignored), close (drawing kept for the session). The pen is blocked for 0.6 s after opening
+  so the finger that touched the tile does not scribble.
+- **The panel captures the hand**: while the menu or a tool is open (or the finger rests on TOOLS)
+  air mouse, scroll, swipes and clicks are suspended, so touching AR buttons never acts on the
+  desktop. The closed TOOLS button ignores the finger while an air-mouse drag is in progress.
+- The panel is local UI only (no OS actions), so it works in any control state.
+- **Pinch to draw** (`ar_panel.pen: pinch`, default): pointing-to-draw joined everything into one line
+  because a half-raised middle finger still reads as INDEX_ONLY, so the pen never lifted. Now pinch =
+  pen down, open = pen up, with hysteresis (press < threshold, release > 1.5x) so wobbly strokes stay
+  whole; the nib sits between thumb and index so opening leaves no tail. `pen: point` keeps the old mode.
+- **Windows apps in AR** (`visual_agent/ar_app.py`; Tools menu: Windows Paint): the real app is
+  captured live (PrintWindow, works while covered) and shown as a window inside the camera view, under
+  your hand. Modern apps ignore posted mouse messages, so input is real: the app's window is placed
+  exactly behind the panel (same size; the view grows if the app has a minimum size, Paint ~1040x740)
+  and the preview is made topmost + click-through during the session. Air mouse for apps: absolute,
+  cursor at the pinch point (`anchor="nib"`), press pinned to where the nib was 120 ms before the pinch
+  (fingers drift while closing), cursor clamped to the app. Verified live: a real drag through the
+  preview draws in Paint. Replaces a first full-screen "AR Paint" attempt (toolbar clicks were not
+  usable and full screen got in the way).
+- **Hold-to-click in AR apps** (after real use: pinch-to-select was slow and hard): point with the index
+  finger and hold still `app_dwell_seconds` (0.7 s) -> one click, ring at the cursor; the cursor is pinned
+  once you settle so the click lands under the ring; moving cancels; no repeat until you move away.
+  Pinch + move still draws / drags. App cursor = index fingertip (`anchor="tip"`). `MouseDriver.click()`.
+  Hold-to-click starts 0.8 s after the app is in place (live log showed the finger still holding the
+  app's tile clicked inside Paint 0.3 s after it appeared).
+- **Open windows picker** (Tools menu, first): a frosted-glass panel (blurred, tinted camera behind
+  rounded panels) with live thumbnails of open windows, 3x2 per page, hovered tile lifts, hold to open.
+  `ar_app.WindowCatalog` lists windows (skips our own, hidden/cloaked, tool windows, desktop, taskbar)
+  and captures one thumbnail per tick only while the picker is open. Any window can be taken into AR
+  (`ARAppSession(hwnd=...)`); its placement (incl. maximised) is saved and restored afterwards. Windows
+  that cannot be moved (elevated apps) end the session with a message. AR app windows now have rounded
+  corners. Verified live with a throwaway window: placed within 1 px, captured 1:1, restored exactly.
+- DPI: `ar_app` sets the process DPI-aware itself (this display runs at 150%; an unaware process put
+  windows ~90 px off the panel).
+- **Pinch to draw in desktop Draw mode** too (`air_mouse.draw_pen: pinch`, default; `point` = old
+  behaviour): same one-line problem as the sheet. The nib is the thumb-index midpoint.
+- The AR panel ignores the hand while the preview window is covered or minimised (`apps.window_visible`),
+  so an invisible menu can never capture the hand while you paint.
+- Fixed (first live run of the picker): the picker opened under a still-resting finger and the tile
+  beneath was picked 0.7 s later (twice). Now whatever is under the finger when a view opens is ignored
+  until the finger leaves it.
+- Fixed: frame rate fell to 9-16 fps with the picker or an AR app open. Glass blurs a quarter-size copy,
+  tiles on glass are tinted (not re-blurred), thumbnails are scaled once per capture and rounded
+  corners mask only the four corners: picker 233 ms -> 5.5 ms per frame, AR app paste 30 ms -> 1.2 ms.
+- 111 unit tests.
+
 ## v0.4.0 (2026-12-04) - Trackpad air mouse, learned pinch threshold, usability
 - **Less lag**: 30 ms cursor prediction while moving with the button up (never while dragging or
   drawing); face detection ~7 Hz while a hand is tracked (was every 3rd frame). Note: MediaPipe's
